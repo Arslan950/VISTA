@@ -135,9 +135,13 @@ Return ONLY a valid JSON array matching this exact format without markdown block
     }
 };
 
-export const constructDraft = async (llmContext) => {
+export const constructDraft = async (llmContext, userId) => {
     const searchQuery = `${llmContext.subject ?? ""}\n${llmContext.body ?? ""}`.trim();
-    const results = await vectorStore.similaritySearch(searchQuery, 6);
+    const filter = userId
+        ? { must: [{ key: "metadata.userId", match: { value: String(userId) } }] }
+        : undefined;
+
+    const results = await vectorStore.similaritySearch(searchQuery, 6, filter);
     const context = results.map((res) => res.pageContent.trim()).join("\n\n---\n\n");
 
     const emailPayload = [

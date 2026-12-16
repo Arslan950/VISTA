@@ -137,28 +137,21 @@ const getMails = asyncHandler(async (req, res) => {
     }
 });
 
-const clearQdrantCollection = async () => {
+const clearQdrantCollectionForUser = async (userId) => {
     const collectionName = vectorStore.collectionName || "VISTA";
-    let nextOffset = undefined;
+    const ownerId = String(userId);
 
-    do {
-        const scrollResult = await vectorStore.client.scroll(collectionName, {
-            limit: 100,
-            offset: nextOffset,
-            with_payload: false,
-            with_vector: false,
-        });
-
-        const ids = (scrollResult.points || []).map((p) => p.id);
-        if (ids.length > 0) {
-            await vectorStore.client.delete(collectionName, {
-                wait: true,
-                points: ids,
-            });
-        }
-
-        nextOffset = scrollResult.next_page_offset;
-    } while (nextOffset !== null && nextOffset !== undefined);
+    await vectorStore.client.delete(collectionName, {
+        wait: true,
+        filter: {
+            must: [
+                {
+                    key: "metadata.userId",
+                    match: { value: ownerId },
+                },
+            ],
+        },
+    });
 };
 
 const uploadPdfFile = asyncHandler(async (req, res) => {
@@ -166,6 +159,7 @@ const uploadPdfFile = asyncHandler(async (req, res) => {
         throw new ApiError(400, "PDF file is required");
     }
 
+    const userId = String(req.user._id);
     const filePath = req.file.path;
     const loader = new PDFLoader(filePath, {
         splitPages: false,
@@ -185,6 +179,7 @@ const uploadPdfFile = asyncHandler(async (req, res) => {
             metadata: {
                 source: req.file.originalname,
                 uploadedAt: new Date().toISOString(),
+                userId,
             },
         }))
         .filter((doc) => doc.pageContent.length > 0);
@@ -193,7 +188,7 @@ const uploadPdfFile = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Uploaded PDF contains no extractable text");
     }
 
-    await clearQdrantCollection();
+    await clearQdrantCollectionForUser(userId);
     await vectorStore.addDocuments(validDocs);
 
     const fileData = {
@@ -206,7 +201,7 @@ const uploadPdfFile = asyncHandler(async (req, res) => {
 
     return res
         .status(200)
-        .json(new ApiResponse(200, fileData, "Old vectors cleared and PDF embedded successfully"));
+        .json(new ApiResponse(200, fileData, "User vectors refreshed and PDF embedded successfully"));
 });
 
 const buildDraft = asyncHandler(async (req, res) => {
@@ -234,7 +229,7 @@ const buildDraft = asyncHandler(async (req, res) => {
         body: draftBody
     };
 
-    const draft = await constructDraft(llmContext);
+    const draft = await constructDraft(llmContext, req.user._id);
 
     return res
         .status(200)

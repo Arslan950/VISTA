@@ -29,9 +29,14 @@ export const createDraft = async (customer, userId) => {
     tools: [createCoupon, searchPastCoupons],
   });
 
+  const filter = userId
+    ? { must: [{ key: "metadata.userId", match: { value: String(userId) } }] }
+    : undefined;
+
   const results = await vectorStore.similaritySearch(
     "Company name contact number return policy",
-    5
+    5,
+    filter
   );
   const context = results.map((res) => res.pageContent).join("\n");
 

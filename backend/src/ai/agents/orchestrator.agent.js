@@ -80,14 +80,20 @@ const deduplicateConflicts = (conflicts = []) => {
     return [...map.values()];
 };
 
-export const runMultiAgentOrchestrator = async (businessState) => {
+export const runMultiAgentOrchestrator = async (businessState, userId) => {
     let companyPolicies =
         "Resolve customer complaints before sending marketing promos. Never promote out-of-stock or low-stock items.";
     try {
+        const filter = userId
+            ? { must: [{ key: "metadata.userId", match: { value: String(userId) } }] }
+            : undefined;
+
         const ragResults = await vectorStore.similaritySearch(
             "operational policy open complaints out-of-stock low-stock marketing block",
-            2
+            2,
+            filter
         );
+        
         if (ragResults.length > 0) {
             companyPolicies = ragResults
                 .map((res) => res.pageContent)

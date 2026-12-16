@@ -83,7 +83,7 @@ export const orchestrateBusiness = asyncHandler(async (req, res) => {
         marketing: marketingTargets
     };
 
-    const orchestration = await runMultiAgentOrchestrator(businessState);
+    const orchestration = await runMultiAgentOrchestrator(businessState, userId);
 
     return res.status(200).json(
         new ApiResponse(
