@@ -29,7 +29,7 @@ export const orchestrateBusiness = asyncHandler(async (req, res) => {
         task.find({ belongsTo: userId, dueDate: { $lt: now }, status: { $ne: "done" } })
             .sort({ dueDate: 1 })
             .limit(5)
-            .select("title dueDate priority -_id")
+            .select("title description dueDate priority -_id")
             .lean(),
         Inventory.find({ owner: userId, stockQuantity: { $lte: 0 } })
             .sort({ profitPercentage: -1 })
@@ -76,12 +76,14 @@ export const orchestrateBusiness = asyncHandler(async (req, res) => {
 
     const businessState = {
         communications: urgentEmails,
-        operationsReport: operationsTriage.slice(0, 5),
+        overdueTasks,
+        outOfStockItems,
         lowStockItems,
+        operationsReport: operationsTriage.slice(0, 5),
         marketing: marketingTargets
     };
 
-    const orchestration = await runMultiAgentOrchestrator(businessState, userId);
+    const orchestration = await runMultiAgentOrchestrator(businessState);
 
     return res.status(200).json(
         new ApiResponse(

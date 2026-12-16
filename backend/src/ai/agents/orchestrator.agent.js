@@ -32,8 +32,57 @@ const OrchestrationResultSchema = z.object({
     blockedCampaignEmails: z.array(z.string())
 });
 
+const normalizeText = (str = "") =>
+    String(str)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+const deduplicateActionPlan = (items = []) => {
+    const seen = [];
+
+    const filtered = items.filter((item) => {
+        const normAction = normalizeText(item.action);
+        const tokens = new Set(normAction.split(" ").filter((t) => t.length > 3));
+
+        const isDuplicate = seen.some((prev) => {
+            if (prev.normAction === normAction) return true;
+            if (prev.normAction.includes(normAction) || normAction.includes(prev.normAction)) {
+                return true;
+            }
+            const prevTokens = prev.tokens;
+            if (tokens.size === 0 || prevTokens.size === 0) return false;
+            const overlap = [...tokens].filter((t) => prevTokens.has(t)).length;
+            const similarity = overlap / Math.min(tokens.size, prevTokens.size);
+            return similarity >= 0.75;
+        });
+
+        if (isDuplicate) return false;
+        seen.push({ normAction, tokens });
+        return true;
+    });
+
+    return filtered.map((item, idx) => ({
+        ...item,
+        rank: idx + 1
+    }));
+};
+
+const deduplicateConflicts = (conflicts = []) => {
+    const map = new Map();
+    for (const c of conflicts) {
+        const key = `${[...(c.agentsInvolved || [])].sort().join("|")}::${normalizeText(c.issue)}`;
+        if (!map.has(key)) {
+            map.set(key, c);
+        }
+    }
+    return [...map.values()];
+};
+
 export const runMultiAgentOrchestrator = async (businessState) => {
-    let companyPolicies = "Resolve customer complaints before sending marketing promos. Never promote out-of-stock or low-stock items.";
+    let companyPolicies =
+        "Resolve customer complaints before sending marketing promos. Never promote out-of-stock or low-stock items.";
     try {
         const ragResults = await vectorStore.similaritySearch(
             "operational policy open complaints out-of-stock low-stock marketing block",
@@ -52,25 +101,30 @@ export const runMultiAgentOrchestrator = async (businessState) => {
     const systemPrompt = `You are the Executive Orchestrator Agent for VISTA.
 Company Policy (RAG): ${companyPolicies}
 
-You receive reports from 3 agents:
+You receive business state from multiple agents:
 - communications: Unreplied customer emails sorted by urgency.
-- operationsReport: Overdue tasks and out-of-stock items triaged by the Operations Agent.
+- overdueTasks: Overdue tasks in the task list (some may have been auto-created from emails or restock alerts).
+- outOfStockItems: Out-of-stock inventory products (sorted by profit margin).
+- lowStockItems: Low-stock inventory products.
+- operationsReport: Triaged operational concerns.
 - marketing: Inactive customers targeted for win-back promos (with 'hasOpenSupportTicket' flag).
 
-YOUR JOB:
-1. CONFLICTS ('conflictsResolved'):
-   - For EVERY customer in 'marketing' with 'hasOpenSupportTicket: true', add their email to 'blockedCampaignEmails' and create a ["Marketing", "Communication"] conflict explaining which unreplied email blocked their promo.
-   - If 'operationsReport' has out-of-stock items or 'lowStockItems' is non-empty, create a ["Marketing", "Operations"] conflict explaining that those products are blocked from win-back recommendations.
+YOUR PRIMARY GOAL IS CONFLICT RESOLUTION & DEDUPLICATION:
+1. CONFLICTS ('conflictsResolved' & 'blockedCampaignEmails'):
+   - For EVERY customer in 'marketing' with 'hasOpenSupportTicket: true', include their email in 'blockedCampaignEmails' and record a ["Marketing", "Communication"] conflict explaining which unreplied email blocks their promo.
+   - If 'outOfStockItems' or 'lowStockItems' is non-empty, record a ["Marketing", "Operations"] conflict explaining that affected products are blocked from win-back recommendations.
+   - Deduplicate conflicts that describe the exact same underlying conflict.
 
-2. PRIORITIZED ACTION PLAN ('actionPlan' - MUST contain 3 to 5 items):
-   - Rank 1 (Communication): Tell the owner which top urgent unreplied email(s) to reply to first so blocked customers are resolved.
-   - Rank 2 (Operations): Tell the owner which overdue tasks to finish.
-   - Rank 3 (Operations): Tell the owner which out-of-stock products to restock based on profit margin.
-   - Rank 4 (Marketing): Tell the owner which eligible inactive customers (where hasOpenSupportTicket is false) are safe to send win-back campaigns to.
+2. NON-DUPLICATIVE PRIORITIZED ACTION PLAN ('actionPlan' - 1 to 5 distinct items):
+   - Every item in 'actionPlan' MUST be a distinct, non-overlapping action. NEVER list two actions that solve the same customer issue or repeat the same restock work.
+   - MERGE RELATED WORK:
+     * If an unreplied email and an overdue task refer to the SAME customer/order/complaint (for example, replying about a poor-quality/damaged-shirt issue and a task to call that customer), combine them into ONE action (e.g., reply to the customer and complete the follow-up call/task together) rather than two separate plan steps.
+     * If an overdue restock task (such as "Urgent Restock Required: Out of Stock Inventory Items") and 'outOfStockItems' refer to the SAME restock work, combine them into ONE restock action prioritizing higher-margin items.
+   - Order actions logically: urgent customer/complaint resolution first, remaining distinct overdue tasks & high-margin restocks next, and win-back campaigns only for eligible customers (where 'hasOpenSupportTicket' is false and email is not in 'blockedCampaignEmails').
 
 Return ONLY valid JSON matching this structure (no markdown):
 {
-  "executiveSummary": "Clear 2-3 sentence summary stating how many unreplied emails, overdue tasks, out-of-stock items, and blocked campaigns were found and prioritized.",
+  "executiveSummary": "Clear 2-3 sentence summary stating how many unreplied emails, overdue tasks, out-of-stock items, and blocked campaigns were found, deduplicated, and prioritized.",
   "conflictsResolved": [
     {
       "agentsInvolved": ["Marketing", "Communication"],
@@ -100,29 +154,45 @@ Return ONLY valid JSON matching this structure (no markdown):
             response_format: { type: "json_object" }
         });
 
-        const rawText = typeof response?.content === "string"
-            ? response.content
-            : JSON.stringify(response?.content ?? "");
+        const rawText =
+            typeof response?.content === "string"
+                ? response.content
+                : JSON.stringify(response?.content ?? "");
 
         const cleanedText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-        return OrchestrationResultSchema.parse(JSON.parse(cleanedText));
+        const parsed = OrchestrationResultSchema.parse(JSON.parse(cleanedText));
+
+        const blockedEmails = [...new Set((parsed.blockedCampaignEmails || []).map((e) => e.trim().toLowerCase()))];
+
+        return {
+            ...parsed,
+            blockedCampaignEmails: blockedEmails,
+            conflictsResolved: deduplicateConflicts(parsed.conflictsResolved),
+            actionPlan: deduplicateActionPlan(parsed.actionPlan)
+        };
     } catch (error) {
         console.error("Orchestrator AI Evaluation failed, using fallback:", error.message);
 
-        const blocked = businessState.marketing
-            .filter((c) => c.hasOpenSupportTicket)
-            .map((c) => c.email);
+        const blocked = [
+            ...new Set(
+                (businessState.marketing || [])
+                    .filter((c) => c.hasOpenSupportTicket)
+                    .map((c) => String(c.email).trim().toLowerCase())
+            )
+        ];
 
-        const conflicts = businessState.marketing
-            .filter((c) => c.hasOpenSupportTicket)
-            .map((c) => ({
-                agentsInvolved: ["Marketing", "Communication"],
-                issue: `${c.name} (${c.email}) is due for a win-back promo but has an unreplied email: "${c.openTicketSubject}".`,
-                resolution: `Blocked win-back campaign for ${c.email} until support replies.`
-            }));
+        const conflicts = deduplicateConflicts(
+            (businessState.marketing || [])
+                .filter((c) => c.hasOpenSupportTicket)
+                .map((c) => ({
+                    agentsInvolved: ["Marketing", "Communication"],
+                    issue: `${c.name} (${c.email}) is due for a win-back promo but has an unreplied email: "${c.openTicketSubject}".`,
+                    resolution: `Blocked win-back campaign for ${c.email} until support replies.`
+                }))
+        );
 
         return {
-            executiveSummary: `Synthesized ${businessState.communications?.length || 0} unreplied emails, ${businessState.operationsReport?.length || 0} operational concerns, and ${businessState.marketing?.length || 0} inactive customers.`,
+            executiveSummary: `Synthesized ${businessState.communications?.length || 0} unreplied emails, ${businessState.overdueTasks?.length || 0} overdue tasks, ${businessState.outOfStockItems?.length || 0} out-of-stock items, and ${businessState.marketing?.length || 0} inactive customers.`,
             conflictsResolved: conflicts,
             actionPlan: [],
             blockedCampaignEmails: blocked
