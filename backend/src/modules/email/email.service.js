@@ -58,6 +58,6 @@ const sanitizeForLLM = (text) => {
 };
 
 export {
-    extractEmailBody ,
+    extractEmailBody,
     sanitizeForLLM
-}
+};

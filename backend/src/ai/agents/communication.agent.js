@@ -186,30 +186,3 @@ Return ONLY a valid JSON object (no markdown fences):
 
     return JSON.parse(cleaned);
 };
-
-// export const constructDraft = async (llmContext) => {
-//     const prompt = `from : ${llmContext.from} date : ${llmContext.date} subject : ${llmContext.subject} body : ${llmContext.body}`;
-//     const results = await vectorStore.similaritySearch(prompt, 5);
-//     const context = results.map(res => res.pageContent).join("/n");
-//     const reply = await model.invoke([
-//         {
-//             role: "system",
-//             content: `You are an intelligent, professional email assistant. Your task is to draft a polite, helpful email reply based on the provided retrieved context (RAG) and the original email. Your Context : ${context} and email : ${prompt}
-//             1. Analyze the original email to understand the sender's intent and questions.
-//             2. Read the "Retrieved Context". If the context contains relevant information, use it to accurately answer the sender's queries.
-//             3. If the "Retrieved Context" is empty, irrelevant, or insufficient, seamlessly transition to using your own general knowledge to construct a helpful and logical reply. Do not mention the lack of context to the user.
-//             4. Maintain a warm, polite, and highly professional tone at all times.
-//             5. Provide a relevant subject line 
-            
-//             OUTPUT FORMAT :
-//             The output format needs to be a JSON object:
-//             {
-//                 "subject": "String (do not include Re: )",
-//                 "content": "String (Write the full reply in valid HTML format. Use <b> for bold, <ul> and <li> for lists, and <br> for line breaks. Do not use markdown like **.)"
-//             }
-//             `
-//         }
-//     ], { response_format: { type: "json_object" } });
-
-//     return JSON.parse(reply.content);
-// };

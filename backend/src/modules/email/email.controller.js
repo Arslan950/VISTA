@@ -11,6 +11,9 @@ import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { aiUrgencyScore, constructDraft } from "../../ai/agents/communication.agent.js";
 import { vectorStore } from "../../ai/rag/vectorStore.js";
 
+const MAX_TRIAGE_BODY_CHARS = 500;
+const MAX_DRAFT_BODY_CHARS = 3000;
+
 const getMails = asyncHandler(async (req, res) => {
     const userId = req.user._id;
     const user = await User.findById(userId).select("googleAccessToken googleRefreshToken");
@@ -55,7 +58,8 @@ const getMails = asyncHandler(async (req, res) => {
         const newGmailIds = gmailIds.filter(id => !existingIdSet.has(id));
 
         if (newGmailIds.length > 0) {
-            const rawNewMails = [];
+            const fullNewMailsMap = new Map();
+            const rawNewMailsForTriage = [];
 
             for (const messageId of newGmailIds) {
                 const mailData = await gmail.users.messages.get({
@@ -72,35 +76,49 @@ const getMails = asyncHandler(async (req, res) => {
                     return header ? header.value : "";
                 };
 
+                const from = getHeader('From');
+                const date = getHeader('Date');
+                const subject = getHeader('Subject');
                 const emailBody = extractEmailBody(payload);
-                let llmText = sanitizeForLLM(emailBody);
+                const fullCleanBody = sanitizeForLLM(emailBody);
 
-                if (llmText.length > 500) {
-                    llmText = llmText.substring(0, 500) + "... [TRUNCATED]";
-                }
+                const triageBody = fullCleanBody.length > MAX_TRIAGE_BODY_CHARS
+                    ? `${fullCleanBody.slice(0, MAX_TRIAGE_BODY_CHARS)}...`
+                    : fullCleanBody;
 
-                rawNewMails.push({
+                fullNewMailsMap.set(messageId, {
                     id: messageId,
-                    from: getHeader('From'),
-                    date: getHeader('Date'),
-                    subject: getHeader('Subject'),
-                    body: llmText
+                    from,
+                    date,
+                    subject,
+                    fullBody: fullCleanBody
+                });
+
+                rawNewMailsForTriage.push({
+                    id: messageId,
+                    from,
+                    date,
+                    subject,
+                    body: triageBody
                 });
             }
 
-            const triagedNewMails = await aiUrgencyScore(rawNewMails, userId);
+            const triagedNewMails = await aiUrgencyScore(rawNewMailsForTriage, userId);
 
-            const dbDocs = triagedNewMails.map(mail => ({
-                belongsTo: userId,
-                gmailMessageId: mail.id,
-                from: mail.from,
-                date: mail.date,
-                subject: mail.subject,
-                body: rawNewMails.find(m => m.id === mail.id)?.body || "",
-                urgencyScore: mail.urgency_score,
-                isTaskCreate: mail.isTaskCreate,
-                isDraftNeeded: mail.isDraftNeeded
-            }));
+            const dbDocs = triagedNewMails.map(mail => {
+                const fullMail = fullNewMailsMap.get(mail.id);
+                return {
+                    belongsTo: userId,
+                    gmailMessageId: mail.id,
+                    from: mail.from,
+                    date: mail.date,
+                    subject: mail.subject,
+                    body: fullMail?.fullBody ?? "",
+                    urgencyScore: mail.urgency_score,
+                    isTaskCreate: mail.isTaskCreate,
+                    isDraftNeeded: mail.isDraftNeeded
+                };
+            });
 
             await Email.insertMany(dbDocs);
         }
@@ -204,11 +222,16 @@ const buildDraft = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Email draft not found");
     }
 
+    const rawBody = String(email.body ?? "");
+    const draftBody = rawBody.length > MAX_DRAFT_BODY_CHARS
+        ? `${rawBody.slice(0, MAX_DRAFT_BODY_CHARS)}...`
+        : rawBody;
+
     const llmContext = {
         from: email.from,
         date: email.date,
         subject: email.subject,
-        body: email.body
+        body: draftBody
     };
 
     const draft = await constructDraft(llmContext);

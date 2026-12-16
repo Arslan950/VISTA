@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeftIcon, CheckIcon, Loader2Icon, MailXIcon, PencilIcon, SendIcon, SparklesIcon } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -19,11 +19,9 @@ const backLinkClass = 'inline-flex items-center gap-1.5 rounded-md text-sm text-
 
 export function MailDetail() {
   const { id } = useParams();
-  const location = useLocation();
-  const mailFromList = location.state?.mail?.id === id ? location.state.mail : null;
 
-  const [mail, setMail] = useState(mailFromList);
-  const [isLoadingMail, setIsLoadingMail] = useState(!mailFromList);
+  const [mail, setMail] = useState(null);
+  const [isLoadingMail, setIsLoadingMail] = useState(true);
   const [draftState, setDraftState] = useState('idle');
   const [draft, setDraft] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
@@ -38,19 +36,15 @@ export function MailDetail() {
     setDraftSubject('');
     setApproved(false);
     setIsSent(false);
-
-    if (mailFromList) {
-      setMail(mailFromList);
-      setIsLoadingMail(false);
-      return () => { isCurrent = false; };
-    }
-
     setMail(null);
     setIsLoadingMail(true);
 
     void api.get('/mails/getMails')
       .then((response) => {
-        if (isCurrent) setMail(mapMails(response.data.data).find((item) => item.id === id) ?? null);
+        if (isCurrent) {
+          const found = mapMails(response.data.data).find((item) => item.id === id) ?? null;
+          setMail(found);
+        }
       })
       .catch((error) => {
         if (isCurrent) handleApiError(error);
@@ -60,7 +54,7 @@ export function MailDetail() {
       });
 
     return () => { isCurrent = false; };
-  }, [id, mailFromList]);
+  }, [id]);
 
   const generate = async () => {
     if (!mail) return;
@@ -175,7 +169,7 @@ export function MailDetail() {
 
               <label htmlFor="draft" className="mt-4 block text-sm font-medium text-fg">Reply</label>
 
-              <div className={`mt-1.5 overflow-hidden rounded-lg border bg-canvas ${isSent ? 'border-line opacity-70 pointer-events-none' : 'border-line focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30'}`}>
+              <div className={`mt-1.5 overflow-hidden rounded-lg border bg-canvas ${isSent ? 'border-line opacity-70 pointer-events-none' : 'border-line focus-within:border-primary focus-within:ring-2 focus-visible:ring-primary/30'}`}>
                 <ReactQuill
                   theme="snow"
                   value={draft}
