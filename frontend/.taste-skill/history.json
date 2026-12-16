@@ -1,0 +1,20 @@
+{
+  "moments": [
+    {
+      "id": "word-highlight",
+      "at": "2026-12-10T19:48:29.729Z",
+      "seed": "65338b16"
+    }
+  ],
+  "palettes": [
+    "blue-black-cornflower"
+  ],
+  "types": [
+    "reddit"
+  ],
+  "dealt": [
+    "reddit",
+    "urbanist",
+    "plex"
+  ]
+}

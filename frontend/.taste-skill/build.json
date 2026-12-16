@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://127.0.0.1:5173/home",
+ "root": null,
+ "kind": "software",
+ "category": "operations orchestration workspace",
+ "primary": "Run analysis",
+ "rounds": 3,
+ "start": "2026-12-10T19:48:29.200Z",
+ "by": "gate.mjs --start"
+}
